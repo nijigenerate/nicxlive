@@ -1,4 +1,5 @@
 #include "projectable.hpp"
+#include "../texture_binding.hpp"
 #include "node_task_sort.hpp"
 
 #include <algorithm>
@@ -587,21 +588,23 @@ bool Projectable::initTarget() {
         textureOffset = Vec2{(minPos.x + maxPos.x) / 2.0f - mesh->origin.x,
                              (minPos.y + maxPos.y) / 2.0f - mesh->origin.y};
     }
-    {
+    auto replaceTarget = [&] {
         // Source constructs the full literal before replacing any existing fixed-array slot.
         const auto replacement = Texture::createSource(static_cast<int>(texWidth), static_cast<int>(texHeight), 4, false, false);
         [[maybe_unused]] const auto previous = textures;
         textures = {replacement, nullptr, nullptr};
-    }
-    stencil = Texture::createSource(static_cast<int>(texWidth), static_cast<int>(texHeight), 1, true, false);
-    if (prevTexture) prevTexture->dispose();
-    if (prevStencil) prevStencil->dispose();
-    if (offscreenSurface) {
-        if (auto backend = core::getCurrentRenderBackend()) {
-            backend->destroyDynamicComposite(offscreenSurface);
-            offscreenSurface->framebuffer = 0;
+        stencil = Texture::createSource(static_cast<int>(texWidth), static_cast<int>(texHeight), 1, true, false);
+        if (prevTexture) prevTexture->dispose();
+        if (prevStencil) prevStencil->dispose();
+        if (offscreenSurface) {
+            if (auto backend = core::getCurrentRenderBackend()) {
+                backend->destroyDynamicComposite(offscreenSurface);
+                offscreenSurface->framebuffer = 0;
+            }
         }
-    }
+    };
+    if (inDispatchRenderTarget) inDispatchRenderTarget(replaceTarget);
+    else replaceTarget();
     reuseCachedTextureThisFrame = false;
     initialized = true;
     textureInvalidated = true;
