@@ -4,6 +4,7 @@
 #include "simple_physics_systems.hpp"
 #include "path_deformer.hpp"
 #include "../render/resource_lifetime_internal.hpp"
+#include "../texture_binding.hpp"
 #include <atomic>
 #include <mutex>
 
@@ -14,6 +15,7 @@ struct Registry {
     std::recursive_mutex mutex;
     std::map<std::weak_ptr<param::Parameter>, bool, std::owner_less<std::weak_ptr<param::Parameter>>> parameters;
     bool collecting{};
+    unsigned concurrentOwners{};
     std::map<std::weak_ptr<Node>, bool, std::owner_less<std::weak_ptr<Node>>> nodes;
     ~Registry() { registryAlive.store(false); }
 };
@@ -118,6 +120,7 @@ bool collectRetainedNodeCycles() noexcept {
         if (!registryAlive.load()) return true;
         auto& state = registry();
         std::lock_guard lock(state.mutex);
+        if (state.concurrentOwners) return false;
         if (state.collecting) return true;
         state.collecting = true;
         struct Reset { bool& flag; ~Reset() { flag = false; } } reset{state.collecting};
@@ -165,10 +168,7 @@ bool collectRetainedNodeCycles() noexcept {
             std::size_t textures = 0;
             for (const auto& object : graph.objects) {
                 if (object.live || !object.node) continue;
-                if (auto* drawable = dynamic_cast<Drawable*>(object.node)) {
-                    ++retirements;
-                    for (const auto& texture : drawable->textures) if (texture) ++textures;
-                }
+                if (dynamic_cast<Drawable*>(object.node)) ++retirements;
                 if (auto* part = dynamic_cast<Part*>(object.node))
                     for (const auto& texture : part->textures) if (texture) ++textures;
                 if (auto* projectable = dynamic_cast<Projectable*>(object.node)) {
@@ -222,3 +222,16 @@ bool collectRetainedNodeCycles() noexcept {
     }
 }
 } // namespace nicxlive::core::nodes
+
+namespace nicxlive::core {
+void inBeginConcurrentModelAccess() {
+    auto& state = nodes::registry();
+    std::lock_guard lock(state.mutex);
+    ++state.concurrentOwners;
+}
+void inEndConcurrentModelAccess() {
+    auto& state = nodes::registry();
+    std::lock_guard lock(state.mutex);
+    --state.concurrentOwners;
+}
+}

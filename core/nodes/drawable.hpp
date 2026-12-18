@@ -5,7 +5,6 @@
 
 #include "deformable.hpp"
 #include "filter.hpp"
-#include "../texture.hpp"
 #include "../compat/native_access_fault.hpp"
 #include "../common/utils.hpp"
 #include "../common/shared_array.hpp"
@@ -146,7 +145,6 @@ public:
     Vec3 tint{};
     Vec3 screenTint{};
     float emissionStrength{0.0f};
-    std::array<std::shared_ptr<::nicxlive::core::Texture>, 3> textures{};
     std::optional<std::array<float, 4>> bounds{std::array<float, 4>{
         std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(),
         std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()}};

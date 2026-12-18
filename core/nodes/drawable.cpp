@@ -1563,7 +1563,6 @@ void Drawable::copyFromDrawable(const Drawable& src) {
     tint = src.tint;
     screenTint = src.screenTint;
     emissionStrength = src.emissionStrength;
-    textures = src.textures;
     bounds = src.bounds;
     weldedTargets = src.weldedTargets;
     weldedLinks = src.weldedLinks;
@@ -1710,7 +1709,7 @@ void Drawable::fillDrawPacket(const Node& header, PartDrawPacket& packet, bool /
     packet.emissionStrength = emissionStrength;
     packet.blendMode = BlendMode::Normal;
     packet.useMultistageBlend = useMultistageBlend(packet.blendMode);
-    packet.hasEmissionOrBumpmap = (textures.size() > 1 && textures[1]) || (textures.size() > 2 && textures[2]);
+    packet.hasEmissionOrBumpmap = false;
     packet.maskThreshold = 0.0f;
     packet.clampedTint = tint;
     packet.clampedScreen = screenTint;
@@ -1724,17 +1723,10 @@ void Drawable::fillDrawPacket(const Node& header, PartDrawPacket& packet, bool /
     packet.vertexCount = static_cast<uint32_t>(mesh->vertices.size());
     packet.indexCount = static_cast<uint32_t>(mesh->indices.size());
     packet.indexBuffer = ibo;
-    for (std::size_t i = 0; i < textures.size() && i < 3; ++i) {
-        if (textures[i]) {
-            uint32_t texId = textures[i]->getRuntimeUUID();
-            if (texId == 0) texId = textures[i]->backendId();
-            packet.textureUUIDs[i] = texId;
-            packet.textureBackendIds[i] = textures[i]->backendId();
-        } else {
-            packet.textureUUIDs[i] = 0;
-            packet.textureBackendIds[i] = 0;
-        }
-    }
+    // A packet can be reused after drawing a textured Part.
+    packet.textureCount = 0;
+    std::ranges::fill(packet.textureUUIDs, 0u);
+    std::ranges::fill(packet.textureBackendIds, 0u);
     packet.node.reset();
 }
 

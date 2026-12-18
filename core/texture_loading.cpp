@@ -1,4 +1,6 @@
 #include "texture.hpp"
+#include "texture_binding.hpp"
+#include <stdexcept>
 // Inochi2D Project 2020; nijigenerate Project 2024. BSD-2-Clause.
 // See licenses/nijilive-shallow-texture.txt.
 #include "compat/static_error.hpp"
@@ -32,6 +34,10 @@ std::shared_ptr<Texture> inGetLatestTexture() {
         index, textureBindings.size(),
         d_runtime::RetainedString::fromStaticLiteral("nijilive/core/texture.d"), 626);
     return textureBindings.data()[index];
+}
+void inBindLoadedTexture(const std::shared_ptr<Texture>& texture) {
+    if (!textureLoadingStarted) throw std::logic_error("No texture loading pass");
+    textureBindings.push_back(texture);
 }
 void inAddTextureBinary(const ShallowTexture& data) {
     const auto input = data;

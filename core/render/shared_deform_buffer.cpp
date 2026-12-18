@@ -2,6 +2,7 @@
 #include "resource_lifetime_internal.hpp"
 #include "common.hpp"
 #include "../runtime_state.hpp"
+#include "../texture_binding.hpp"
 #include <mutex>
 #include "../debug_log.hpp"
 
@@ -168,47 +169,59 @@ private:
     }
 };
 
-SharedVecAtlas deformAtlas;
-SharedVecAtlas vertexAtlas;
-SharedVecAtlas uvAtlas;
+struct Atlases {
+    SharedVecAtlas deform, vertex, uv;
+};
+Atlases editorAtlases;
+thread_local Atlases* activeAtlases = &editorAtlases;
 } // namespace
+} // namespace nicxlive::core::render
 
-std::array<std::uint64_t, 6> ngSharedRenderAtlasMemoryInfo() {
-    // Native registration is retired synchronously; there is no D GC-finalizer pending list.
-    return {static_cast<std::uint64_t>(deformAtlas.bindings.size()),
-        static_cast<std::uint64_t>(vertexAtlas.bindings.size()),
-        static_cast<std::uint64_t>(uvAtlas.bindings.size()),
-        static_cast<std::uint64_t>(deformAtlas.storage.size()) * 2 * sizeof(float),
-        static_cast<std::uint64_t>(vertexAtlas.storage.size()) * 2 * sizeof(float),
-        static_cast<std::uint64_t>(uvAtlas.storage.size()) * 2 * sizeof(float)};
+namespace nicxlive::core {
+void inUseWorkerRenderAtlases() {
+    // Initialize before any model TLS. Its drawables then retire before these arrays.
+    static thread_local render::Atlases workerAtlases;
+    render::activeAtlases = &workerAtlases;
+}
 }
 
-void sharedDeformRegister(Vec2Array& target, std::size_t* offsetSink) { deformAtlas.registerArray(target, offsetSink); }
-void sharedDeformUnregister(Vec2Array& target) { deformAtlas.unregisterArray(target); }
-void sharedDeformResize(Vec2Array& target, std::size_t newLength) { deformAtlas.resizeArray(target, newLength); }
-std::size_t sharedDeformAtlasStride() { return deformAtlas.stride(); }
-Vec2Array& sharedDeformBufferData() { return deformAtlas.data(); }
-bool sharedDeformBufferDirty() { return deformAtlas.isDirty(); }
-void sharedDeformMarkDirty() { deformAtlas.markDirty(); }
-void sharedDeformMarkUploaded() { deformAtlas.markUploaded(); }
+namespace nicxlive::core::render {
+std::array<std::uint64_t, 6> ngSharedRenderAtlasMemoryInfo() {
+    // Native registration is retired synchronously; there is no D GC-finalizer pending list.
+    return {static_cast<std::uint64_t>(activeAtlases->deform.bindings.size()),
+        static_cast<std::uint64_t>(activeAtlases->vertex.bindings.size()),
+        static_cast<std::uint64_t>(activeAtlases->uv.bindings.size()),
+        static_cast<std::uint64_t>(activeAtlases->deform.storage.size()) * 2 * sizeof(float),
+        static_cast<std::uint64_t>(activeAtlases->vertex.storage.size()) * 2 * sizeof(float),
+        static_cast<std::uint64_t>(activeAtlases->uv.storage.size()) * 2 * sizeof(float)};
+}
 
-void sharedVertexRegister(Vec2Array& target, std::size_t* offsetSink) { vertexAtlas.registerArray(target, offsetSink); }
-void sharedVertexUnregister(Vec2Array& target) { vertexAtlas.unregisterArray(target); }
-void sharedVertexResize(Vec2Array& target, std::size_t newLength) { vertexAtlas.resizeArray(target, newLength); }
-std::size_t sharedVertexAtlasStride() { return vertexAtlas.stride(); }
-Vec2Array& sharedVertexBufferData() { return vertexAtlas.data(); }
-bool sharedVertexBufferDirty() { return vertexAtlas.isDirty(); }
-void sharedVertexMarkDirty() { vertexAtlas.markDirty(); }
-void sharedVertexMarkUploaded() { vertexAtlas.markUploaded(); }
+void sharedDeformRegister(Vec2Array& target, std::size_t* offsetSink) { activeAtlases->deform.registerArray(target, offsetSink); }
+void sharedDeformUnregister(Vec2Array& target) { activeAtlases->deform.unregisterArray(target); }
+void sharedDeformResize(Vec2Array& target, std::size_t newLength) { activeAtlases->deform.resizeArray(target, newLength); }
+std::size_t sharedDeformAtlasStride() { return activeAtlases->deform.stride(); }
+Vec2Array& sharedDeformBufferData() { return activeAtlases->deform.data(); }
+bool sharedDeformBufferDirty() { return activeAtlases->deform.isDirty(); }
+void sharedDeformMarkDirty() { activeAtlases->deform.markDirty(); }
+void sharedDeformMarkUploaded() { activeAtlases->deform.markUploaded(); }
 
-void sharedUvRegister(Vec2Array& target, std::size_t* offsetSink) { uvAtlas.registerArray(target, offsetSink); }
-void sharedUvUnregister(Vec2Array& target) { uvAtlas.unregisterArray(target); }
-void sharedUvResize(Vec2Array& target, std::size_t newLength) { uvAtlas.resizeArray(target, newLength); }
-std::size_t sharedUvAtlasStride() { return uvAtlas.stride(); }
-Vec2Array& sharedUvBufferData() { return uvAtlas.data(); }
-bool sharedUvBufferDirty() { return uvAtlas.isDirty(); }
-void sharedUvMarkDirty() { uvAtlas.markDirty(); }
-void sharedUvMarkUploaded() { uvAtlas.markUploaded(); }
+void sharedVertexRegister(Vec2Array& target, std::size_t* offsetSink) { activeAtlases->vertex.registerArray(target, offsetSink); }
+void sharedVertexUnregister(Vec2Array& target) { activeAtlases->vertex.unregisterArray(target); }
+void sharedVertexResize(Vec2Array& target, std::size_t newLength) { activeAtlases->vertex.resizeArray(target, newLength); }
+std::size_t sharedVertexAtlasStride() { return activeAtlases->vertex.stride(); }
+Vec2Array& sharedVertexBufferData() { return activeAtlases->vertex.data(); }
+bool sharedVertexBufferDirty() { return activeAtlases->vertex.isDirty(); }
+void sharedVertexMarkDirty() { activeAtlases->vertex.markDirty(); }
+void sharedVertexMarkUploaded() { activeAtlases->vertex.markUploaded(); }
+
+void sharedUvRegister(Vec2Array& target, std::size_t* offsetSink) { activeAtlases->uv.registerArray(target, offsetSink); }
+void sharedUvUnregister(Vec2Array& target) { activeAtlases->uv.unregisterArray(target); }
+void sharedUvResize(Vec2Array& target, std::size_t newLength) { activeAtlases->uv.resizeArray(target, newLength); }
+std::size_t sharedUvAtlasStride() { return activeAtlases->uv.stride(); }
+Vec2Array& sharedUvBufferData() { return activeAtlases->uv.data(); }
+bool sharedUvBufferDirty() { return activeAtlases->uv.isDirty(); }
+void sharedUvMarkDirty() { activeAtlases->uv.markDirty(); }
+void sharedUvMarkUploaded() { activeAtlases->uv.markUploaded(); }
 
 namespace {
 struct Retirement { std::weak_ptr<RenderBackend> backend; std::size_t handle; };

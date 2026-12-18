@@ -1,4 +1,8 @@
 #include "nodes/drawable.hpp"
+#include "nodes/part.hpp"
+#include "nodes/retained_graph.hpp"
+#include "texture_binding.hpp"
+#include <future>
 #include "render/shared_deform_buffer.hpp"
 #include "runtime_state.hpp"
 #include "timing.hpp"
@@ -15,6 +19,10 @@
 #include <stdexcept>
 using namespace nicxlive::core;
 namespace r=nicxlive::core::render;
+template<class T>
+concept HasTextureSlots = requires(T& node) { node.textures[0]; };
+static_assert(!HasTextureSlots<nodes::Drawable>);
+static_assert(HasTextureSlots<nodes::Part>);
 struct TestDrawable : nodes::Drawable {
     using nodes::Drawable::Drawable;
     void renderMask(bool = false) override {}
@@ -84,6 +92,31 @@ int main(int argc, char** argv){try{
     }
     auto backend=std::make_shared<Backend>();inSetRenderBackend(backend);
     initRendererCommon();
+#ifndef __EMSCRIPTEN__
+    {
+        auto* editorVertices = &r::sharedVertexBufferData();
+        inBeginConcurrentModelAccess();
+        auto worker = std::async(std::launch::async, [editorVertices] {
+            inUseWorkerRenderAtlases();
+            auto local = std::make_shared<Backend>();
+            inUseWorkerRenderBackend(local);
+            check(&r::sharedVertexBufferData() != editorVertices, "worker shares editor vertices");
+            check(getCurrentRenderBackend() == local, "worker uses editor backend");
+            auto slot = std::make_shared<Texture>(std::vector<uint8_t>{1,2,3,255},1,1,4,4,false,false);
+            inBeginTextureLoading();
+            inBindLoadedTexture(slot);
+            check(inGetTextureFromId(0) == slot, "worker texture slot changed");
+            inEndTextureLoading();
+            setCurrentRenderBackend(nullptr);
+            check(!getCurrentRenderBackend(), "detached worker inherited editor backend");
+        });
+        worker.get();
+        check(!nodes::collectRetainedNodeCycles(), "collected nodes during concurrent access");
+        inEndConcurrentModelAccess();
+        check(nodes::collectRetainedNodeCycles(), "collection did not resume after worker exit");
+        check(getCurrentRenderBackend() == backend, "worker replaced editor backend");
+    }
+#endif
     {
         auto puppet=std::make_shared<Puppet>();
         check(getCurrentRenderBackend()==backend,"Puppet construction replaced host backend");
@@ -238,6 +271,14 @@ int main(int argc, char** argv){try{
         puppet->commandEmitter()->drawPartPacket(packet);
         check(queue->queue.size()==1,"Puppet emitter did not adopt the host queue");
         auto drawable=std::make_shared<TestDrawable>(mesh,13,nullptr);
+        packet.textureCount = 3;
+        packet.hasEmissionOrBumpmap = true;
+        std::ranges::fill(packet.textureUUIDs, 11u);
+        std::ranges::fill(packet.textureBackendIds, 12u);
+        drawable->fillDrawPacket(*drawable, packet, false);
+        check(packet.textureCount == 0 && !packet.hasEmissionOrBumpmap, "drawable retained material flags");
+        for (unsigned i = 0; i < 3; ++i)
+            check(!packet.textureUUIDs[i] && !packet.textureBackendIds[i], "drawable reused a material slot");
         check(queue->drawableIndexBufferCount()==1,"queue geometry not registered");
         drawable.reset();inUpdate();
         check(queue->drawableIndexBufferCount()==0,"queue backend retained retired indices");
