@@ -359,7 +359,7 @@ if(NICXLIVE_BUILD_TESTS)
   add_executable(nicxlive_model_behavior_test tests/model_behavior_test.cpp)
   target_link_libraries(nicxlive_model_behavior_test PRIVATE nicxlive::nicxlive)
   foreach(scenario pin_unload automation_unload sine_roundtrip clone_children shallow_transform
-      playback_end queue_channels texture_owner)
+      playback_end queue_channels texture_owner part_defaults scheduler_clear)
     add_test(NAME nicxlive_${scenario} COMMAND nicxlive_model_behavior_test ${scenario})
   endforeach()
   add_executable(nicxlive_node_cycle_lifetime_test tests/node_cycle_lifetime_test.cpp)

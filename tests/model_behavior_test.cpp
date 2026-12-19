@@ -3,6 +3,7 @@
 #include "nodes/part.hpp"
 #include "puppet.hpp"
 #include "render/backend_queue.hpp"
+#include "render/scheduler.hpp"
 #include "runtime_state.hpp"
 #include "timing.hpp"
 #include "../fmt/fmt.hpp"
@@ -38,6 +39,32 @@ void run(std::string_view scenario) {
         }
         inUpdate();
         require(parent.expired() && child.expired(), "attachment retained the model after unload");
+    } else if (scenario == "part_defaults") {
+        auto owner = Puppet::create();
+        auto part = nodes::Part::create(owner->root);
+        part->opacity = 0.75f;
+        part->maskAlphaThreshold = 0.25f;
+        auto bytes = fmt::inWriteINPPuppetMemory(*owner);
+        std::string_view data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        for (const auto* key : {"\"opacity\"", "\"mask_threshold\""}) {
+            const auto pos = data.find(key);
+            require(pos != std::string_view::npos, "missing fixture field");
+            // Keep the binary section length intact while omitting the recognized key.
+            bytes[pos + 1] = '_';
+        }
+        auto loaded = fmt::inLoadPuppetFromMemory<Puppet>(bytes);
+        auto restored = std::dynamic_pointer_cast<nodes::Part>(loaded->findNodeById(part->getUUID()));
+        require(restored && restored->opacity == 1.f && restored->maskAlphaThreshold == 0.5f,
+            "omitted material properties lost their defaults");
+    } else if (scenario == "scheduler_clear") {
+        TaskScheduler scheduler;
+        auto node = Node::create();
+        std::weak_ptr<Node> weak = node;
+        scheduler.addTask(TaskOrder::Init, TaskKind::Init, [node](RenderContext&) { (void)node; });
+        node.reset();
+        require(!weak.expired(), "task did not retain its node");
+        scheduler.clearTasks();
+        require(weak.expired(), "empty scheduler kept a deleted node alive");
     } else if (scenario == "automation_unload") {
         auto owner = Puppet::create();
         std::weak_ptr<Puppet> weak = owner;

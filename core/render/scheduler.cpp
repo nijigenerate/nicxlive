@@ -79,7 +79,7 @@ TaskScheduler::TaskScheduler() {
 void TaskScheduler::clearTasks() {
     [[maybe_unused]] const auto receiverLifetime = weak_from_this().lock();
     for (auto order : orderSequence_) {
-        queues_[order].resize(0);
+        queues_[order].clear();
     }
 }
 

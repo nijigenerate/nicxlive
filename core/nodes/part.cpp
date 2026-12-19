@@ -1189,8 +1189,10 @@ serde::ReadError Part::deserializeFromFghj(serde::TypedJsonView data) {
             textures.at(i++) = ::nicxlive::core::inGetTextureFromId(id);
         }
     } else throw std::runtime_error("Loading from texture path is deprecated.");
-    (void)serde::deserializeValue(data.findFirst("opacity"), opacity);
-    (void)serde::deserializeValue(data.findFirst("mask_threshold"), maskAlphaThreshold);
+    if (const auto value = data.findFirst("opacity"); !value.isMissing())
+        (void)serde::deserializeValue(value, opacity);
+    if (const auto value = data.findFirst("mask_threshold"); !value.isMissing())
+        (void)serde::deserializeValue(value, maskAlphaThreshold);
     auto vector = [&](serde::TypedJsonView input, Vec3& value) {
         if (input.isMissing() || input.kind() == serde::JsonKind::Null) return;
         if (input.kind() != serde::JsonKind::Array) throw serde::JsonConversionError("Expected a numeric vector array");
