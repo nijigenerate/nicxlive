@@ -53,8 +53,8 @@ struct AutomationBinding {
 
 class Automation {
 private:
-    // The original class retains its parent; this is ordinary C++ ownership.
-    std::shared_ptr<Puppet> parent;
+    // The puppet owns its automations.
+    std::weak_ptr<Puppet> parent;
 protected:
     common::SharedArray<AutomationBinding> bindings;
     // Storage-only entry lets a derived Source constructor execute its authored

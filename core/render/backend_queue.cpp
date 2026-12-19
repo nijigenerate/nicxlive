@@ -1,5 +1,6 @@
 #include "backend_queue.hpp"
 #include "../runtime_state.hpp"
+#include "../texture_channels.hpp"
 
 #include <algorithm>
 
@@ -248,25 +249,28 @@ void QueueRenderBackend::uploadTextureData(uint32_t id, int width, int height, i
     int outChannels, bool stencil, const std::vector<uint8_t>& data) {
     const auto it = textures.find(id);
     if (it == textures.end()) throw std::invalid_argument("Texture handle is not available");
+    // Both the readback mirror and queued upload contain output-format pixels.
+    auto converted = inChannels != outChannels
+        ? ::nicxlive::core::detail::convertTextureChannels(data, width, height, inChannels, outChannels)
+        : std::vector<uint8_t>{};
     auto& texture = it->second;
     texture.width = width;
     texture.height = height;
-    texture.inChannels = inChannels;
+    texture.inChannels = outChannels;
     texture.outChannels = outChannels;
     texture.stencil = stencil;
     const auto expected = static_cast<std::size_t>(std::max(0, width))
         * static_cast<std::size_t>(std::max(0, height)) * static_cast<std::size_t>(std::max(0, outChannels));
-    texture.data.resize(expected);
+    if (inChannels != outChannels) texture.data = std::move(converted);
+    else texture.data.assign(data.begin(), data.begin() + std::min(expected, data.size()));
+    texture.data.resize(expected, 0);
     if (!expected) return;
-    const auto count = std::min(expected, data.size());
-    std::copy_n(data.begin(), count, texture.data.begin());
-    std::fill(texture.data.begin() + static_cast<std::ptrdiff_t>(count), texture.data.end(), uint8_t{0});
     TextureCommand command;
     command.kind = TextureCommandKind::Update;
     command.id = id;
     command.width = width;
     command.height = height;
-    command.inChannels = inChannels;
+    command.inChannels = outChannels;
     command.outChannels = outChannels;
     command.stencil = stencil;
     command.data = texture.data;

@@ -1397,30 +1397,22 @@ void Node::copyFrom(const Node& src, bool clone, bool deepCopy) {
     if (clone) {
         uuid = src.uuid;
         puppet = src.puppet;
+        localTransform = src.localTransform;
         finalize();
         if (deepCopy) {
             children.resize(0);
             while (!source.children.empty()) {
-                const auto first = source.children;
-                const auto trans = d_runtime::ngRequireObject(first[0])->localTransform;
-                const auto current = source.children;
-                const auto childToTransfer = d_runtime::ngRequireObject(current[0]);
-                const auto receiver = shared_from_this();
-                const auto offset = source.children.size() - 1;
-                childToTransfer->reparent(receiver, offset, true);
-                const auto tail = source.children;
-                const auto index = tail.size() - 1;
-                if (index >= tail.size()) throw d_runtime::ngStaticError<d_runtime::ArrayIndexError>(
-                    index, tail.size(), d_runtime::RetainedString::fromStaticLiteral(
-                        "source/nijilive/core/nodes/node.d"), 1374);
-                d_runtime::ngRequireObject(tail[index])->localTransform = trans;
+                const auto child = d_runtime::ngRequireObject(source.children[0]);
+                const auto trans = child->localTransform;
+                child->reparent(shared_from_this(), OFFSET_END, true);
+                child->localTransform = trans;
             }
         }
     } else {
         uuid = inCreateUUID();
+        localTransform = source.transform();
         if (deepCopy) {
             children.resize(0);
-            localTransform = source.transform();
             const auto range = source.children;
             for (std::size_t i = 0; i < range.size(); ++i) {
                 const auto srcChild = range[i];

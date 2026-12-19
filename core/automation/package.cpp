@@ -127,8 +127,9 @@ float Automation::remapRange(float value, nodes::Vec2 range) const {
 }
 void Automation::bind(AutomationBinding binding) { bindings.push_back(std::move(binding)); }
 void Automation::reconstruct(const std::shared_ptr<Puppet>&) {
+    const auto owner = parent.lock();
     auto snapshot = bindings.duplicate();
-    for (auto& binding : snapshot) binding.reconstruct(parent);
+    for (auto& binding : snapshot) binding.reconstruct(owner);
 }
 void Automation::finalize(const std::shared_ptr<Puppet>& puppet) {
     const auto parentValue = puppet;

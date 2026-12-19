@@ -4,6 +4,7 @@
 #include "sine_math.hpp"
 #include "../timing.hpp"
 #include "../compat/assert_error.hpp"
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <string_view>
@@ -12,6 +13,7 @@ namespace nicxlive::core {
 enum class SineType { Sin, Cos, Tan };
 
 class SineAutomation : public Automation {
+    static constexpr std::array<std::string_view, 3> names{"Sin", "Cos", "Tan"};
 protected:
     void onUpdate() override {
         auto capturedBindings = bindings;
@@ -39,11 +41,11 @@ protected:
     void serializeSelf(serde::TypedJsonWriter& serializer) override {
         serializer.putKey(d_runtime::RetainedString::fromStaticLiteral("speed")); serializer.putValue(speed);
         serializer.putKey(d_runtime::RetainedString::fromStaticLiteral("sine_type"));
-        serializer.putValue(static_cast<int>(sineType));
+        serializer.putValue(names.at(static_cast<std::size_t>(sineType)));
     }
     void serializeSelf(serde::TypedJsonWriter& serializer) const override {
         serializer.putKey("speed"); serializer.putValue(speed);
-        serializer.putKey("sine_type"); serializer.putValue(static_cast<int>(sineType));
+        serializer.putKey("sine_type"); serializer.putValue(names.at(static_cast<std::size_t>(sineType)));
     }
     void deserializeSelf(serde::TypedJsonView data) override {
         (void)serde::deserializeValue(data.findFirst("speed"), speed);
@@ -52,7 +54,6 @@ protected:
         const auto kind = typeData.kind();
         if (kind == serde::JsonKind::String) text = typeData.stringBytes();
         else if (kind != serde::JsonKind::Null) (void)serde::unexpectedJsonKind(typeData);
-        constexpr std::string_view names[]{"Sin", "Cos", "Tan"};
         for (unsigned i = 0; i < std::size(names); ++i) {
             if (text == names[i]) { sineType = static_cast<SineType>(i); return; }
         }

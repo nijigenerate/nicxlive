@@ -137,7 +137,7 @@ void AnimationPlayback::update(float delta) {
     }
     if (next(frame()) >= frames()) _time = static_cast<float>(previous(frames())) * d_runtime::ngRequireObject(anim)->timestep;
     render();
-    if (!_looping && isPlayingLeadOut() && next(frame()) >= d_runtime::ngRequireObject(anim)->length) {
+    if (!_looping && next(frame()) >= frames()) {
         _playing = false; _playLeadOut = false; _stopping = false; _time = 0; _looped = 0;
     }
 }
