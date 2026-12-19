@@ -14,6 +14,11 @@ using namespace nicxlive::core;
 using nodes::Node;
 
 namespace {
+struct TrackingQueue : render::QueueRenderBackend {
+    int mipmaps = 0;
+    void generateTextureMipmap(std::shared_ptr<RenderTextureHandle>) override { ++mipmaps; }
+};
+
 void require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
@@ -102,13 +107,33 @@ void run(std::string_view scenario) {
         pixels = texture->getSourceTextureData();
         require(pixels[2] == 42 && pixels[3] == 255 && pixels[4] == 42 && pixels[7] == 255,
             "gray upload lost pixel alignment");
+        texture->lock();
+        texture->setData(rgb, 3);
+        texture->unlock();
+        pixels = texture->getSourceTextureData();
+        require(pixels[3] == 255 && pixels[4] == 4 && pixels[7] == 255,
+            "locked RGB upload lost its input format");
     } else if (scenario == "texture_owner") {
-        auto a = Texture::createSource(SourceTextureBytes(4, 12), 1, 1, 4, 4, false, false);
-        auto other = std::make_shared<render::QueueRenderBackend>();
+        auto first = std::make_shared<TrackingQueue>();
+        setCurrentRenderBackend(first);
+        auto a = Texture::createSource(SourceTextureBytes(4, 12), 1, 1, 4, 4, false, true);
+        auto other = std::make_shared<TrackingQueue>();
         setCurrentRenderBackend(other);
         auto b = Texture::createSource(SourceTextureBytes(4, 34), 1, 1, 4, 4, false, false);
         require(a->getSourceTextureData()[0] == 12 && b->getSourceTextureData()[0] == 34,
             "read used the wrong renderer");
+        const auto previous = first->mipmaps;
+        a->setData(SourceTextureBytes(4, 56), 4);
+        require(a->getSourceTextureData()[0] == 56 && b->getSourceTextureData()[0] == 34,
+            "upload changed a different renderer's texture");
+        require(first->mipmaps == previous + 1 && other->mipmaps == 0, "mipmap used the wrong renderer");
+        a->setFiltering(Filtering::Nearest);
+        require(first->getTexture(a->backendId())->filtering == Filtering::Nearest &&
+            other->getTexture(b->backendId())->filtering == Filtering::Linear, "filter changed another renderer");
+        setCurrentRenderBackend(first);
+        a.reset();
+        inUpdate();
+        setCurrentRenderBackend(other);
     } else {
         throw std::runtime_error("unknown scenario");
     }

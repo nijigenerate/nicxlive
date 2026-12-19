@@ -37,6 +37,13 @@
 namespace nicxlive::core {
 
 namespace {
+// Numeric IDs and opaque handles are valid only in the renderer that created them.
+std::shared_ptr<RenderBackend> requireTextureOwner(const std::weak_ptr<RenderBackend>& owner) {
+    auto backend = owner.lock();
+    if (!backend) throw std::runtime_error("Texture owner is no longer available.");
+    return backend;
+}
+
 template<class Operation> decltype(auto) allocateTextureBytes(Operation&& operation) {
     try {
         return std::forward<Operation>(operation)();
@@ -136,12 +143,12 @@ void Texture::bind(std::uint32_t unit) {
 #endif
     if (sourceInitialized_) {
         if (!sourceHandle_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->bindTextureHandle(sourceHandle_, unit);
         return;
     }
     if (backendId_ == 0) return;
-    const auto backend = currentRenderBackend();
+    const auto backend = requireTextureOwner(backend_);
     backend->bindTextureId(backendId_, unit);
 }
 
@@ -149,12 +156,12 @@ std::uint32_t Texture::getTextureId() {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     if (sourceInitialized_) {
         if (!sourceHandle_) return 0;
-        const auto backend = tryRenderBackend();
+        const auto backend = backend_.lock();
         if (!backend) return 0;
         return static_cast<std::uint32_t>(backend->textureNativeHandle(sourceHandle_));
     }
     if (backendId_ == 0) return 0;
-    const auto backend = tryRenderBackend();
+    const auto backend = backend_.lock();
     if (!backend) return 0;
     return static_cast<std::uint32_t>(backend->textureNativeHandle(backendId_));
 }
@@ -325,43 +332,35 @@ void Texture::setFiltering(Filtering mode) {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     if (sourceInitialized_) {
         if (!sourceHandle_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->applyTextureFiltering(sourceHandle_, mode, useMipmaps_);
         return;
     }
     filtering_ = mode;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (backend) {
-        backend_ = backend;
-        if (backendId_ != 0) backend->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
-    }
+    if (backendId_ != 0)
+        requireTextureOwner(backend_)->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
 }
 
 void Texture::setWrapping(Wrapping mode) {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     if (sourceInitialized_) {
         if (!sourceHandle_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->applyTextureWrapping(sourceHandle_, mode);
         return;
     }
     wrapping_ = mode;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (backend) {
-        backend_ = backend;
-        if (backendId_ != 0) backend->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
-    }
+    if (backendId_ != 0)
+        requireTextureOwner(backend_)->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
 }
 
 void Texture::setAnisotropy(float val) {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     if (sourceInitialized_) {
         if (!sourceHandle_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         const auto handle = sourceHandle_;
-        const auto maximum = incGetMaxAnisotropy();
+        const auto maximum = backend->maxTextureAnisotropy();
 #ifndef NDEBUG
         if (1.0f > maximum) throw d_runtime::ngStaticError<d_runtime::AssertError>(
             d_runtime::RetainedString::fromStaticLiteral("Lower can't be greater than upper."),
@@ -372,12 +371,8 @@ void Texture::setAnisotropy(float val) {
         return;
     }
     anisotropy_ = val;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (backend) {
-        backend_ = backend;
-        if (backendId_ != 0) backend->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
-    }
+    if (backendId_ != 0)
+        requireTextureOwner(backend_)->setTextureParams(backendId_, filtering_, wrapping_, anisotropy_);
 }
 
 void Texture::setData(const std::vector<uint8_t>& data, int inChannels) {
@@ -393,8 +388,7 @@ void Texture::setData(const std::vector<uint8_t>& data, int inChannels) {
     }
     data_ = converted;
     modified_ = true;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
+    auto backend = backendId_ ? requireTextureOwner(backend_) : getCurrentRenderBackend();
     if (backend) {
         backend_ = backend;
         if (backendId_ == 0) {
@@ -419,9 +413,7 @@ TextureData Texture::getTextureData(bool unmultiply) {
         static_cast<std::size_t>(std::max(0, width_)) * static_cast<std::size_t>(std::max(0, height_))
             * static_cast<std::size_t>(std::max(0, channels_)));
     if (backendId_ == 0) return buffer->empty() ? TextureData{} : buffer;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (!backend) throw std::runtime_error("RenderBackend is not available.");
+    const auto backend = requireTextureOwner(backend_);
     backend->readTextureData(backendId_, channels_, stencil_, *buffer);
     if (unmultiply && channels_ == 4) {
         for (std::size_t i = 0; i < buffer->size() / 4; ++i) {
@@ -442,14 +434,16 @@ void Texture::setData(TextureData data, int inChannels) {
     }
     const int actualChannels = inChannels == -1 ? channels_ : inChannels;
     if (locked_) {
+        if (data && actualChannels != channels_) {
+            data = std::make_shared<std::vector<uint8_t>>(
+                detail::convertTextureChannels(*data, width_, height_, actualChannels, channels_));
+        }
         lockedData_ = std::move(data);
         modified_ = true;
         return;
     }
     if (backendId_ == 0) return;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (!backend) throw std::runtime_error("RenderBackend is not available.");
+    const auto backend = requireTextureOwner(backend_);
     static const std::vector<uint8_t> empty;
     backend->uploadTextureData(backendId_, width_, height_, actualChannels, channels_, stencil_, data ? *data : empty);
     // Retain the legacy committed CPU mirror without using it for readback.
@@ -461,14 +455,12 @@ void Texture::genMipmap() {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     if (sourceInitialized_) {
         if (stencil_ || !sourceHandle_ || !useMipmaps_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->generateTextureMipmap(sourceHandle_);
         return;
     }
     if (stencil_ || backendId_ == 0 || !useMipmaps_) return;
-    auto backend = backend_.lock();
-    if (!backend) backend = getCurrentRenderBackend();
-    if (!backend) throw std::runtime_error("RenderBackend is not available.");
+    const auto backend = requireTextureOwner(backend_);
     backend->generateTextureMipmap(backendId_);
 }
 
@@ -610,7 +602,7 @@ void inTexUnPremuliply(std::vector<std::uint8_t>& data) {
 std::uint32_t Texture::backendId() const {
     if (!sourceInitialized_) return backendId_;
     if (!sourceHandle_) return 0;
-    const auto backend = tryRenderBackend();
+    const auto backend = backend_.lock();
     if (!backend) return 0;
     return static_cast<std::uint32_t>(backend->textureNativeHandle(sourceHandle_));
 }
@@ -704,9 +696,7 @@ SourceTextureBytes Texture::getSourceTextureData(bool unmultiply) {
     const auto imageChannels = channels_;
     SourceTextureBytes buffer(sourceTextureByteCount(imageWidth, imageHeight, imageChannels), 0);
     if (sourceInitialized_ ? !sourceHandle_ : !backendId_) return buffer;
-    // Texture handles are local to their renderer, even when their numeric IDs coincide.
-    const auto backend = backend_.lock();
-    if (!backend) throw std::runtime_error("Texture owner is no longer available.");
+    const auto backend = requireTextureOwner(backend_);
     if (sourceInitialized_) {
         backend->readTextureData(sourceHandle_, channels_, stencil_, buffer);
     } else {
@@ -719,6 +709,11 @@ void Texture::setData(SourceTextureBytes data, int inChannels) {
     [[maybe_unused]] const auto receiver = weak_from_this().lock();
     const auto actualChannels = inChannels == -1 ? channels_ : inChannels;
     if (locked_) {
+        // Unlock uploads in the storage format. Keep the original alias when it already matches.
+        if (actualChannels != channels_) {
+            data = SourceTextureBytes(detail::convertTextureChannels(
+                std::vector<uint8_t>(data.begin(), data.end()), width_, height_, actualChannels, channels_));
+        }
         if (sourceInitialized_) sourceLockedData_ = data;
         else {
             auto owner = data.vectorBacking();
@@ -731,11 +726,11 @@ void Texture::setData(SourceTextureBytes data, int inChannels) {
     }
     if (sourceInitialized_) {
         if (!sourceHandle_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->uploadTextureData(sourceHandle_, width_, height_, actualChannels, channels_, stencil_, data);
     } else {
         if (!backendId_) return;
-        const auto backend = currentRenderBackend();
+        const auto backend = requireTextureOwner(backend_);
         backend->uploadTextureData(backendId_, width_, height_, actualChannels, channels_, stencil_, data);
     }
     genMipmap();
@@ -804,7 +799,7 @@ void Texture::setDataRegion(SourceTextureBytes data, int x, int y, int width, in
     if (!(x >= 0 && endX <= width_)) fail('x', endX, width_, 444);
     if (!(y >= 0 && endY <= height_)) fail('y', endY, height_, 445);
     if (!sourceHandle_) return;
-    const auto backend = currentRenderBackend();
+    const auto backend = requireTextureOwner(backend_);
     backend->updateTextureRegion(sourceHandle_, x, y, width, height, actualChannels, data);
     genMipmap();
 }
