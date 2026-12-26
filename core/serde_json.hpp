@@ -8,6 +8,7 @@
 #include "common/nullable_string.hpp"
 
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <concepts>
@@ -27,10 +28,27 @@
 
 namespace nicxlive::core::serde {
 
+// Opt-in destination for the same virtual serialization methods. Consumers
+// receive typed values before escaping or decimal formatting.
+struct TypedValueSink {
+    enum class Token : std::uint8_t {
+        Object, EndObject, Array, EndArray, Key, EscapedKey, Null, False, True,
+        String, Signed, Unsigned, Float, Double
+    };
+    virtual ~TypedValueSink() = default;
+    virtual void put(Token type, std::uint64_t bits = 0, std::string_view text = {}) = 0;
+};
+
 // Compact event writer matching nijilive's InochiSerializer and fghj 1.0.2
 // default (non-SSE42) escaping. This does not reinterpret a property_tree:
 // callers supply the scalar types, nullness and field order explicitly.
 class TypedJsonWriter {
+    using Token = TypedValueSink::Token;
+    bool emit(Token token, std::uint64_t bits = 0, std::string_view text = {}) {
+        if (!sink_) return false;
+        sink_->put(token, bits, text);
+        return !writeJson_;
+    }
     // Only primitive string storage is lowered here. User serialization and
     // numeric conversion execute at their original call sites outside catches.
     template<class Build> static void mutateBytes(Build&& build) {
@@ -55,16 +73,33 @@ class TypedJsonWriter {
     }
 public:
     using State = std::uint32_t;
+    enum class Output { ValuesOnly, ValuesAndJson };
 
-    State structBegin(std::size_t = 0) { appendText('{'); return popState(); }
-    State listBegin(std::size_t = 0) { appendText('['); return popState(); }
-    void structEnd(State state) { appendText('}'); state_ = state; }
-    void listEnd(State state) { appendText(']'); state_ = state; }
-    void elemBegin() { incrementState(); }
+    TypedJsonWriter() = default;
+    explicit TypedJsonWriter(TypedValueSink& sink, Output output = Output::ValuesOnly)
+        : sink_(&sink), writeJson_(output == Output::ValuesAndJson) {}
+    State structBegin(std::size_t = 0) {
+        if (emit(Token::Object)) return 0;
+        appendText('{'); return popState();
+    }
+    State listBegin(std::size_t = 0) {
+        if (emit(Token::Array)) return 0;
+        appendText('['); return popState();
+    }
+    void structEnd(State state) {
+        if (emit(Token::EndObject)) return;
+        appendText('}'); state_ = state;
+    }
+    void listEnd(State state) {
+        if (emit(Token::EndArray)) return;
+        appendText(']'); state_ = state;
+    }
+    void elemBegin() { if (writeJson_) incrementState(); }
 
     void putKey(std::string_view key) {
+        if (emit(Token::Key, 0, key)) return;
         incrementState();
-        putValue(key);
+        appendJsonString(key);
         appendText(':');
     }
     // Retain the actual immutable descriptor throughout primitive output.
@@ -76,14 +111,26 @@ public:
     // As in fghj, this key is already escaped by the metadata producer.
     void putEscapedKey(std::string_view key) {
         if (key.size() > 255) throw std::length_error("Escaped JSON key exceeds 255 bytes");
+        if (sink_ && emit(key.find('\\') == key.npos ? Token::Key : Token::EscapedKey, 0, key)) return;
         incrementState();
         appendText('"');
         appendText(key);
         appendText("\":");
     }
-    void putValue(std::nullptr_t) { appendText("null"); }
-    void putValue(bool value) { appendText(value ? "true" : "false"); }
+    void putValue(std::nullptr_t) {
+        if (emit(Token::Null)) return;
+        appendText("null");
+    }
+    void putValue(bool value) {
+        if (emit(value ? Token::True : Token::False)) return;
+        appendText(value ? "true" : "false");
+    }
     void putValue(std::string_view value) {
+        if (!emit(Token::String, 0, value)) appendJsonString(value);
+    }
+private:
+    // Formatting a key or exponent must not emit a second value to the sink.
+    void appendJsonString(std::string_view value) {
         appendText('"');
         static constexpr char hex[] = "0123456789ABCDEF";
         for (unsigned char byte : value) {
@@ -105,6 +152,13 @@ public:
         }
         appendText('"');
     }
+    template<std::integral T> void appendJsonInteger(T value) {
+        char buffer[std::numeric_limits<T>::digits10 + 4];
+        const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
+        if (result.ec != std::errc{}) throw std::runtime_error("Integer formatting failed");
+        appendText(buffer, result.ptr);
+    }
+public:
     void putValue(const char* value) { putValue(value ? std::string_view(value) : std::string_view{}); }
     void putValue(const std::string& value) { putValue(std::string_view(value)); }
     template<class T> requires requires(const T& value) {
@@ -115,13 +169,14 @@ public:
 
     template<std::integral T> requires (!std::same_as<T, bool>)
     void putNumberValue(T value) {
-        char buffer[std::numeric_limits<T>::digits10 + 4];
-        const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
-        if (result.ec != std::errc{}) throw std::runtime_error("Integer formatting failed");
-        appendText(buffer, result.ptr);
+        if (!emit(std::is_signed_v<T> ? Token::Signed : Token::Unsigned, static_cast<std::uint64_t>(value)))
+            appendJsonInteger(value);
     }
     template<class T> requires (std::same_as<T, float> || std::same_as<T, double>)
     void putNumberValue(T value) {
+        if constexpr (std::same_as<T, float>) {
+            if (emit(Token::Float, std::bit_cast<std::uint32_t>(value))) return;
+        } else if (emit(Token::Double, std::bit_cast<std::uint64_t>(value))) return;
         if (std::isnan(value)) { appendText("\"nan\""); return; }
         if (std::isinf(value)) { appendText(std::signbit(value) ? "\"-inf\"" : "\"+inf\""); return; }
         if (value == 0) { appendText(std::signbit(value) ? "-0.0" : "0.0"); return; }
@@ -161,7 +216,7 @@ public:
             appendText(digits.front());
             if (digits.size() > 1) { appendText('.'); appendText(digits, 1); }
             appendText(scientificExponent < 0 ? "e-" : "e+");
-            putNumberValue(scientificExponent < 0 ? -scientificExponent : scientificExponent);
+            appendJsonInteger(scientificExponent < 0 ? -scientificExponent : scientificExponent);
         }
     }
     template<class T> requires ((std::integral<T> && !JsonCharacter<T>) ||
@@ -315,5 +370,7 @@ private:
     void incrementState() { if (state_++) appendText(','); }
     State state_ = 0;
     std::string text_;
+    TypedValueSink* sink_ = nullptr;
+    bool writeJson_ = true;
 };
 } // namespace nicxlive::core::serde
